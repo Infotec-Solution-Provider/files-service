@@ -4,11 +4,17 @@ import cors from "cors";
 import filesController from "./controllers/files.controller";
 import { Logger } from "@in.pulse-crm/utils";
 import fileCleanupService from "./services/file-cleanup.service";
+import adminRouter from "./admin/admin-router";
 
 const app = express();
 
 app.use(cors());
 app.use(express.json());
+app.use(adminRouter);
+app.use((error: unknown, req: Request, res: Response, next: NextFunction) => {
+  if (req.path === "/api/internal/admin") { res.status((error as { status?: number })?.status === 413 ? 413 : 400).json({ message: "Requisição administrativa inválida." }); return; }
+  next(error);
+});
 
 app.use(filesController.routes);
 

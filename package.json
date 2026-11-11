@@ -6,7 +6,8 @@
 		"test": "npm run build && node --test tests/*.test.cjs",
 		"dev": "ts-node-dev --transpile-only --respawn --ignore-watch node_modules src/main.ts",
 		"start": "node dist/main.js",
-		"build": "tsc"
+		"build": "tsc",
+		"test:admin": "npm run build && node --test dist/admin/admin-router.test.js dist/admin/admin-mysql.test.js"
 	},
 	"author": "Renan G. Dutra <r.granatodutra@gmail.com>",
 	"license": "ISC",

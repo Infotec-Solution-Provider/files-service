@@ -35,6 +35,7 @@ model Storage {
   client_url String?
   timeout    Int?
   token      String?
+  token_enc  String?         @db.Text
   is_default Boolean         @default(false)
 
   files File[]

@@ -42,6 +42,7 @@ test("storage secrets are authenticated to tenant/resource and snapshots redact 
   const result = storageSnapshot(base(), rows, false);
   assert.deepEqual(result.secrets, { token: { configured: true } });
   assert.doesNotMatch(JSON.stringify(result), /private-token|private-user|private-password|legacy-secret/);
+  assert.ok(result.catalog.every(field => field.canReset === false));
 });
 test("storage save is pending, encrypts only the changed token, and does not affect another tenant", async () => {
   const f = fixture(); let applications = 0;

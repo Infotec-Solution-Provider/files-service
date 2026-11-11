@@ -13,7 +13,7 @@ export const storageCatalog: AdminSetting[] = [
   { key: "timeout", label: "Tempo limite", type: "number", unit: "ms", min: 1000, max: 300000, description: "Tempo limite de acesso ao agente.", category: "Arquivos", applyMode: "reload" },
   { key: "is_default", label: "Armazenamento padrão", type: "boolean", description: "Seleciona o destino para novos arquivos deste tenant.", category: "Arquivos", applyMode: "reload" },
   { key: "token", label: "Token do storage-client", type: "secret", description: "Novos tokens ficam cifrados. Deixe sem alteração para preservar o token.", category: "Arquivos", applyMode: "reload" },
-];
+].map(field => ({ ...field, canReset: false })) as AdminSetting[];
 const schema = z.object({ type: z.enum(["server", "client"]), client_url: z.string().url().nullable(), timeout: z.number().int().min(1000).max(300000).nullable(), is_default: z.boolean() }).strict();
 export function selectStorage(command: AdminCommand, rows: Storage[]): Storage | undefined {
   const id = command.target?.resourceId;
@@ -46,6 +46,7 @@ export function createStorageAdminAdapter(db: PrismaClient = prisma, apply = (te
     if (command.action === "getSettings") return snapshot;
     if (command.action === "getTargets") return { targets: snapshot.resources ?? [] };
     if (command.action === "applySettings") {
+      if (!rows.length) throw new AdminProtocolError(409, "Cadastre o armazenamento antes de aplicar seus parâmetros.");
       requireRevision(command.revision, snapshot.revision);
       return applyMutation(db, command, context, async () => {
         // Recheck after the durable intent, before any cache replacement.

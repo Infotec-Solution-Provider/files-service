@@ -69,6 +69,7 @@ export function verifyAdminCommand(header: unknown, command: AdminCommand, optio
   let context: AdminContext;
   try { context = JSON.parse(Buffer.from(parts[0]!, "base64url").toString("utf8")); }
   catch { throw new AdminProtocolError(401, "Autorização administrativa inválida."); }
+  if (!context || typeof context !== "object" || Array.isArray(context)) throw new AdminProtocolError(401, "Autorização administrativa inválida.");
   const key = options.keys.find(item => item.kid === context.kid && (!item.issuer || item.issuer === context.iss));
   const now = options.now ?? Math.floor(Date.now() / 1000);
   if (!key || context.v !== 1 || context.aud !== options.audience || context.environment !== options.environment ||
@@ -92,6 +93,13 @@ export function validateCommand(command: AdminCommand): void {
   if (!command || !actions.includes(command.action) || !["production", "homolog"].includes(command.environment)) throw new AdminProtocolError(400, "Comando administrativo inválido.");
   if (command.tenant !== undefined && (typeof command.tenant !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,99}$/.test(command.tenant))) throw new AdminProtocolError(400, "Tenant inválido.");
   if (command.source !== undefined && (typeof command.source !== "string" || !/^[a-z][a-z0-9-]{0,63}$/.test(command.source))) throw new AdminProtocolError(400, "Fonte inválida.");
+  if (command.target !== undefined) {
+    if (!command.target || typeof command.target !== "object" || Array.isArray(command.target) || Object.keys(command.target).some(key=>!["scope","sectorId","userId","resourceId"].includes(key))) throw new AdminProtocolError(400,"Alvo inválido.");
+    if (command.target.scope !== undefined && !["INSTANCE","SECTOR","USER"].includes(command.target.scope)) throw new AdminProtocolError(400,"Escopo inválido.");
+    for (const key of ["sectorId","userId"] as const) if (command.target[key] !== undefined && (!Number.isSafeInteger(command.target[key]) || command.target[key]! < 1)) throw new AdminProtocolError(400,"Alvo inválido.");
+    const id=command.target.resourceId;
+    if (id !== undefined && !((typeof id==="string" && id.length>0 && id.length<=200) || (typeof id==="number" && Number.isSafeInteger(id) && id>0))) throw new AdminProtocolError(400,"Recurso inválido.");
+  }
   if (command.operationId !== undefined && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(command.operationId)) throw new AdminProtocolError(400, "Identificador de operação inválido.");
   if (["saveSettings", "applySettings", "getReceipt"].includes(command.action) && !command.operationId) throw new AdminProtocolError(400, "Informe a operação.");
   if (command.action === "saveSettings") {

@@ -41,7 +41,7 @@ export async function applyMutation(db: PrismaClient, command: AdminCommand, con
   const previous = await replayMutation(db, command, context);
   if (previous) return previous;
   const intent = { operationId: command.operationId!, state: "UNKNOWN", message: "Aplicação iniciada; confirme o resultado antes de uma nova operação." };
-  try { await db.$executeRawUnsafe("INSERT INTO admin_operation_receipts (operation_id, request_hash, result_json) VALUES (?, ?, ?)", command.operationId, requestFingerprint(command), envelope(command, context, intent)); }
+  try { await db.$executeRawUnsafe("INSERT INTO admin_operation_receipts (operation_id, request_hash, result_json, created_at) VALUES (?, ?, ?, UTC_TIMESTAMP(3))", command.operationId, requestFingerprint(command), envelope(command, context, intent)); }
   catch (error) {
     if ((error as { code?: string }).code === "P2010") { const existing = await replayMutation(db, command, context); if (existing) return existing; }
     throw error;
@@ -67,7 +67,7 @@ export async function commitMutation(db: PrismaClient, command: AdminCommand, co
         return unwrap(previous[0], command, context);
       }
       const result = await change(tx);
-      await tx.$executeRawUnsafe("INSERT INTO admin_operation_receipts (operation_id, request_hash, result_json) VALUES (?, ?, ?)", command.operationId, hash, envelope(command, context, result));
+      await tx.$executeRawUnsafe("INSERT INTO admin_operation_receipts (operation_id, request_hash, result_json, created_at) VALUES (?, ?, ?, UTC_TIMESTAMP(3))", command.operationId, hash, envelope(command, context, result));
       return result;
     }, { isolationLevel: "Serializable", maxWait: 5000, timeout: 15000 });
   } catch (error) {

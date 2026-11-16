@@ -7,6 +7,7 @@ import ServerStorage from "../classes/storage-instance/server-storage-instance";
 import axios from "axios";
 import { openStorageToken } from "../admin/storage-secrets";
 import { withStorageTokens, type AdminStorage } from "../admin/storage-token-state";
+import { updateStorageCompatibly } from "../admin/storage-legacy-update";
 
 class StorageService {
 	private readonly storageInstances = new Map<number, StorageInstance>();
@@ -46,21 +47,9 @@ class StorageService {
 		id: number,
 		data: UpdateStorageDTO
 	): Promise<p.Storage> {
-		const storage = await this.getStorageById(id);
-
-		if (data.isDefault) {
-			await this.resetDefaultStorage(storage.instance);
-		}
-
-		const updatedStorage = await prismaService.storage.update({
-			where: { id },
-			data,
-		});
-
-		const reloaded = await withStorageTokens(prismaService, [updatedStorage]);
-		this.reloadInstance(reloaded[0]!);
-
-		return updatedStorage;
+		const updated = await updateStorageCompatibly(prismaService, id, data);
+		this.reloadInstance(updated.active);
+		return updated.stored;
 	}
 
 	public getDefaultStorageInstance(instance: string) {

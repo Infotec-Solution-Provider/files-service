@@ -1,3 +1,4 @@
+import { ReportArchiveUnavailable } from "./utils/report-archives";
 import "dotenv/config";
 import express, { NextFunction, Request, Response } from "express";
 import cors from "cors";
@@ -19,6 +20,16 @@ app.use((error: unknown, req: Request, res: Response, next: NextFunction) => {
 app.use(filesController.routes);
 
 app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
+	if (err instanceof ReportArchiveUnavailable) {
+		res.status(404).send({ message: "Arquivo não encontrado" });
+		return;
+	}
+	if (_req.path.startsWith("/api/internal/reports/archives/")) {
+		Logger.error("Operação de arquivo de relatório: " + err.constructor.name);
+		res.status(500).send({ message: "Não foi possível acessar o arquivo de relatório" });
+		return;
+	}
+
 	Logger.error("Internal server error", err);
 	res.status(500).send({ message: "Internal server error", cause: err });
 });

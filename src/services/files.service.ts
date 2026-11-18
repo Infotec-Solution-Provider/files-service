@@ -1,3 +1,4 @@
+import { isReportArchive, isScopedReportArchive, reportArchiveSuffix, ReportArchiveUnavailable } from "../utils/report-archives";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -30,7 +31,7 @@ class FilesService {
 	constructor(storageService: typeof storagesService) {
 		this.storageService = storageService;
 		this.wabaMediaCache = new WabaMediaCache({
-			findFile: (id) => prismaService.file.findUniqueOrThrow({ where: { id } }),
+			findFile: (id) => this.getFileMetadata(id),
 			uploadFile: (file) => this.storageService.getStorageInstance(file.storage_id)
 				.getMediaFromFileId(file.id_storage),
 			replaceCache: async (file, mediaId, uploadedAt) => {
@@ -201,17 +202,15 @@ class FilesService {
 		return savedFile;
 	}
 
-	public async getFile(id: number): Promise<StoredFile> {
-		const file = await prismaService.file.findUniqueOrThrow({
-			where: { id },
-		});
+	private async readStoredFile(file: File): Promise<StoredFile> {
 		const storage = this.storageService.getStorageInstance(file.storage_id);
 		const buffer = await storage.read(file);
-
-		// Update last accessed timestamp (non-blocking)
-		void this.updateLastAccessed(id);
-
+		void this.updateLastAccessed(file.id);
 		return new StoredFile(file, buffer);
+	}
+
+	public async getFile(id: number): Promise<StoredFile> {
+		return this.readStoredFile(await this.getFileMetadata(id));
 	}
 
 	public async getPublicFile(_instance: string, publicId: string): Promise<StoredFile> {
@@ -220,13 +219,8 @@ class FilesService {
 				public_id: publicId,
 			},
 		});
-		const storage = this.storageService.getStorageInstance(file.storage_id);
-		const buffer = await storage.read(file);
-
-		// Update last accessed timestamp (non-blocking)
-		void this.updateLastAccessed(file.id);
-
-		return new StoredFile(file, buffer);
+		if (isReportArchive(file.name)) throw new ReportArchiveUnavailable();
+		return this.readStoredFile(file);
 	}
 
 	public async getFileMetadata(id: number): Promise<File> {
@@ -234,6 +228,7 @@ class FilesService {
 			where: { id },
 		});
 
+		if (isReportArchive(file.name)) throw new ReportArchiveUnavailable();
 		return file;
 	}
 
@@ -243,6 +238,7 @@ class FilesService {
 	): Promise<File | null> {
 		const file = await prismaService.file.findFirst({
 			where: {
+				NOT: { name: { endsWith: reportArchiveSuffix } },
 				content_hash: contentHash,
 				storage: {
 					instance,
@@ -256,6 +252,46 @@ class FilesService {
 		return file ?? null;
 	}
 
+	public async uploadReportArchive(instance: string, file: Express.Multer.File): Promise<number> {
+		const storage = this.storageService.getDefaultStorageInstance(instance);
+		const dirType = FileDirType.public;
+		const stored = await storage.write(dirType, file);
+		const data = {
+			id_storage: stored.id,
+			storage_id: storage.data.id,
+			dir_type: dirType,
+			name: file.originalname,
+			mime_type: "application/zip",
+			size: file.size,
+		};
+		try {
+			return (await prismaService.file.create({ data })).id;
+		} catch (error) {
+			await storage.delete({
+				...data, id: 0, public_id: "", created_at: new Date(), content_hash: null,
+				last_accessed_at: null, waba_media_id: null, waba_media_uploaded_at: null,
+			});
+			throw error;
+		}
+	}
+
+	private async findReportArchive(instance: string, id: number): Promise<File | null> {
+		const file = await prismaService.file.findFirst({ where: { id, storage: { instance } } });
+		return file && isScopedReportArchive(file.name) ? file : null;
+	}
+
+	public async readReportArchive(instance: string, id: number): Promise<StoredFile | null> {
+		const file = await this.findReportArchive(instance, id);
+		return file ? this.readStoredFile(file) : null;
+	}
+
+	public async deleteReportArchive(instance: string, id: number): Promise<boolean> {
+		const file = await this.findReportArchive(instance, id);
+		if (!file) return false;
+		await this.deleteStoredFile(file);
+		return true;
+	}
+
 	public async uploadFile(
 		instance: string,
 		dirType: FileDirType,
@@ -263,6 +299,7 @@ class FilesService {
 		providedContentHash?: string,
 		traceId?: string,
 	): Promise<File> {
+		if (isReportArchive(file.originalname)) throw new ReportArchiveUnavailable();
 		const resolvedTraceId = traceId || `files-${instance}-${Date.now()}`;
 		const trace = createUploadTraceLogger("files-service.service.upload", resolvedTraceId);
 		const storage = this.storageService.getDefaultStorageInstance(instance);
@@ -296,6 +333,7 @@ class FilesService {
 		});
 
 		if (existingFile) {
+			if (isReportArchive(existingFile.name)) throw new ReportArchiveUnavailable();
 			trace.info("dedupe.hit", {
 				fileId: existingFile.id,
 				storageId: existingFile.storage_id,
@@ -383,6 +421,7 @@ class FilesService {
 						content_hash: contentHash,
 					},
 				});
+				if (isReportArchive(deduplicatedFile.name)) throw new ReportArchiveUnavailable();
 				trace.info("dedupe.recovered", {
 					fileId: deduplicatedFile.id,
 					storageId: deduplicatedFile.storage_id,
@@ -401,13 +440,14 @@ class FilesService {
 	}
 
 	public async deleteFile(id: number): Promise<void> {
-		const file = await prismaService.file.findUniqueOrThrow({
-			where: { id },
-		});
+		await this.deleteStoredFile(await this.getFileMetadata(id));
+	}
+
+	private async deleteStoredFile(file: File): Promise<void> {
 		const storage = this.storageService.getStorageInstance(file.storage_id);
 
 		await storage.delete(file);
-		await prismaService.file.delete({ where: { id } });
+		await prismaService.file.deleteMany({ where: { id: file.id } });
 	}
 
 	public async getFileFromWabaMedia(

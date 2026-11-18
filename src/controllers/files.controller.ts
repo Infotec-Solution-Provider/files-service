@@ -1,3 +1,4 @@
+import { isReportArchive, isScopedReportArchive, ReportArchiveUnavailable, requireReportArchiveToken } from "../utils/report-archives";
 import { Request, Response } from "express";
 import filesService from "../services/files.service";
 import Controller from "./controller";
@@ -11,6 +12,10 @@ class FilesController extends Controller {
 	constructor() {
 		super();
 
+		this.router.post("/api/internal/reports/archives/:instance", requireReportArchiveToken, upload.single("file"), this.uploadReportArchive);
+		this.router.get("/api/internal/reports/archives/:instance/:id", requireReportArchiveToken, this.readReportArchive);
+		this.router.delete("/api/internal/reports/archives/:instance/:id", requireReportArchiveToken, this.deleteReportArchive);
+
 		this.router.get("/public/:instance/files/:publicId", this.getPublicFile);
 		this.router.get("/api/files/exists", this.checkFileByHashAndInstance);
 		this.router.get("/api/files/:id", this.getFile);
@@ -23,6 +28,43 @@ class FilesController extends Controller {
 		this.router.delete("/api/files/:id", this.deleteFile);
 		this.router.post("/api/waba", this.uploadWabaMedia);                     // Rota que recebe um mediaId e retorna o arquivo correspondente
 		this.router.post("/api/waba/get-media-id", this.getWabaMediaIdFromFile); // Rota que recebe um fileId e retorna o mediaId correspondente
+	}
+
+	private async uploadReportArchive(req: Request, res: Response) {
+		const instance = req.params["instance"];
+		const file = req.file;
+		if (typeof instance !== "string" || !instance || !file || !isScopedReportArchive(file.originalname) || file.mimetype !== "application/zip") {
+			res.status(400).send({ message: "Arquivo de relatório inválido" });
+			return;
+		}
+
+		const id = await filesService.uploadReportArchive(instance, file);
+		res.status(201).send({ data: { id } });
+	}
+
+	private async readReportArchive(req: Request, res: Response) {
+		const instance = req.params["instance"];
+		const id = Number(req.params["id"]);
+		const file = typeof instance === "string" && Number.isSafeInteger(id) && id > 0
+			? await filesService.readReportArchive(instance, id)
+			: null;
+		if (!file) {
+			res.status(404).send({ message: "Arquivo não encontrado" });
+			return;
+		}
+
+		res.type("application/zip").send(file.buffer);
+	}
+
+	private async deleteReportArchive(req: Request, res: Response) {
+		const instance = req.params["instance"];
+		const id = Number(req.params["id"]);
+		if (typeof instance !== "string" || !Number.isSafeInteger(id) || id <= 0 || !(await filesService.deleteReportArchive(instance, id))) {
+			res.status(404).send({ message: "Arquivo não encontrado" });
+			return;
+		}
+
+		res.sendStatus(204);
 	}
 
 	public async initChunkUpload(req: Request, res: Response) {
@@ -39,7 +81,7 @@ class FilesController extends Controller {
 			} = req.body;
 			const traceId = resolveUploadTraceId(bodyTraceId, req.headers["x-upload-trace-id"]);
 
-			if (!instance || !dirType || !fileName || !fileType) {
+			if (!instance || !dirType || typeof fileName !== "string" || !fileName || !fileType || isReportArchive(fileName)) {
 				res.status(400).send({
 					message: "instance, dirType, fileName and fileType are required",
 				});
@@ -226,6 +268,10 @@ class FilesController extends Controller {
 
 			res.send(file.buffer);
 		} catch (error: any) {
+			if (error instanceof ReportArchiveUnavailable) {
+				res.status(404).send({ message: "Arquivo não encontrado" });
+				return;
+			}
 			Logger.error("Error fetching file", error);
 			res.status(500).send({ message: "Internal server error", error });
 		}
@@ -326,6 +372,10 @@ class FilesController extends Controller {
 
 			Logger.info(`File with name ${file.name} rendered inline`);
 		} catch (error: any) {
+			if (error instanceof ReportArchiveUnavailable) {
+				res.status(404).send({ message: "Arquivo não encontrado" });
+				return;
+			}
 			Logger.error("Error rendering file inline", error);
 			res.status(500).send({ message: "Internal server error", error });
 		}
@@ -350,6 +400,10 @@ class FilesController extends Controller {
 				data: fileMetadata,
 			});
 		} catch (error: any) {
+			if (error instanceof ReportArchiveUnavailable) {
+				res.status(404).send({ message: "Arquivo não encontrado" });
+				return;
+			}
 			Logger.error("Error fetching file metadata", error);
 			res.status(500).send({ message: "Internal server error", error });
 		}
@@ -420,6 +474,10 @@ class FilesController extends Controller {
 
 			Logger.info(`File with name ${file.name} rendered inline`);
 		} catch (error: any) {
+			if (error instanceof ReportArchiveUnavailable) {
+				res.status(404).send({ message: "Arquivo não encontrado" });
+				return;
+			}
 			Logger.error("Error rendering file inline", error);
 			res.status(500).send({ message: "Internal server error", error });
 		}
@@ -509,6 +567,10 @@ class FilesController extends Controller {
 				`File with name ${savedFile.name} from wabaMediaId ${wabaMediaId} fetched`
 			);
 		} catch (error: any) {
+			if (error instanceof ReportArchiveUnavailable) {
+				res.status(404).send({ message: "Arquivo não encontrado" });
+				return;
+			}
 			Logger.error("Error fetching file from WABA media", error);
 			const downstreamStatus = Number(error?.cause?.response?.status || error?.response?.status);
 			const status = Number.isInteger(downstreamStatus) && downstreamStatus >= 400 && downstreamStatus <= 599
@@ -549,6 +611,10 @@ class FilesController extends Controller {
 			});
 			Logger.info(`Media id fetched from file id ${fileId}`);
 		} catch (error: any) {
+			if (error instanceof ReportArchiveUnavailable) {
+				res.status(404).send({ message: "Arquivo não encontrado" });
+				return;
+			}
 			Logger.error("Error fetching media id from file", error);
 			res.status(500).send({ message: "Internal server error", error });
 			return;

@@ -22,7 +22,7 @@ class StoredFile {
 	}
 
 	get size(): number {
-		return this._file.size;
+		return this._buffer.length;
 	}
 
 	get buffer(): Buffer {

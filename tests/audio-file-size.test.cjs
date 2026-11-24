@@ -19,7 +19,7 @@ test("records the converted audio size and streams older records using their act
   const dependencies = {
     "../dist/services/prisma.service": {
       file: {
-        findFirst: async () => null,
+        findFirst: async ({ where }) => where.id === record?.id && where.storage?.instance === "test" ? record : null,
         findFirstOrThrow: async () => record,
         findUniqueOrThrow: async () => record,
         update: async () => record,
@@ -68,6 +68,14 @@ test("records the converted audio size and streams older records using their act
       assert.equal(response.headers.get("content-range"), `bytes 0-${converted.length - 1}/${converted.length}`);
       assert.deepEqual(Buffer.from(await response.arrayBuffer()), converted);
     }
+    const scopedPath = origin + "/api/files/1/scoped";
+    const matching = await fetch(scopedPath + "?instance=test");
+    assert.equal(matching.status, 200);
+    assert.deepEqual(Buffer.from(await matching.arrayBuffer()), converted);
+    const differentInstance = await fetch(scopedPath + "?instance=another");
+    assert.equal(differentInstance.status, 404);
+    const missingInstance = await fetch(scopedPath);
+    assert.equal(missingInstance.status, 400);
   } finally {
     server.close();
   }

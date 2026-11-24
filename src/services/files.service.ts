@@ -213,6 +213,11 @@ class FilesService {
 		return this.readStoredFile(await this.getFileMetadata(id));
 	}
 
+	public async getFileForInstance(id: number, instance: string): Promise<StoredFile | null> {
+		const file = await prismaService.file.findFirst({ where: { id, storage: { instance } } });
+		return file ? this.readStoredFile(file) : null;
+	}
+
 	public async getPublicFile(_instance: string, publicId: string): Promise<StoredFile> {
 		const file = await prismaService.file.findFirstOrThrow({
 			where: {

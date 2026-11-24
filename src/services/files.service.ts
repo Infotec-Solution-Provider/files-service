@@ -349,6 +349,7 @@ class FilesService {
 			});
 			const converted = await WhatsappAudioConverter.convertToCompatible(file.buffer, file.mimetype);
 			file.buffer = converted.buffer;
+			file.size = converted.size;
 			file.mimetype = converted.mimeType;
 			file.originalname = file.originalname.replace(/\.[^/.]+$/, `.${converted.extension}`);
 			trace.info("audio-convert.success", {

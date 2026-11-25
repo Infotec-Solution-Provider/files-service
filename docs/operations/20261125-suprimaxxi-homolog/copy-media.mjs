@@ -12,18 +12,20 @@ const database = {
   stage: "homolog-crm-suprimaxxi-stage-20261125",
   final: "homolog-crm-suprimaxxi",
 };
-const allowed = new Set(["--apply", "--final", "--limit", "--ids", "--accept-size-drift"]);
+const allowed = new Set(["--apply", "--final", "--limit", "--ids", "--accept-size-drift", "--accept-transcoded-audio"]);
 const args = process.argv.slice(2);
 const apply = args.includes("--apply");
 const sample = args.indexOf("--limit");
 const explicit = args.indexOf("--ids");
 const acceptSizeDrift = args.includes("--accept-size-drift");
+const acceptTranscodedAudio = args.includes("--accept-transcoded-audio");
 const limit = sample === -1 ? Infinity : Number(args[sample + 1]);
 const ids = explicit === -1 ? [] : (args[explicit + 1] ?? "").split(",");
-if ((acceptSizeDrift && explicit === -1) || (sample !== -1 && (!Number.isSafeInteger(limit) || limit < 1)) ||
+if ((acceptSizeDrift && explicit === -1) || (acceptTranscodedAudio && !acceptSizeDrift) ||
+    (sample !== -1 && (!Number.isSafeInteger(limit) || limit < 1)) ||
     (explicit !== -1 && (ids.length > 300 || ids.some(id => !/^[1-9]\d{0,9}$/.test(id) || Number(id) > 2147483647))) ||
     args.some((value, index) => !allowed.has(value) && ![sample, explicit].some(flag => flag >= 0 && index === flag + 1))) {
-  throw new Error("Use [--apply] [--final] [--limit N] [--ids ID,ID [--accept-size-drift]]");
+  throw new Error("Use [--apply] [--final] [--limit N] [--ids ID,ID [--accept-size-drift [--accept-transcoded-audio]]]");
 }
 
 const tenantCondition = "instance='suprimaxxi'";
@@ -95,7 +97,7 @@ async function main() {
   child.stdin.end(JSON.stringify({
     history: args.includes("--final") ? database.final : database.stage,
     limit: Number.isFinite(limit) ? limit : null,
-    ids: ids.map(Number), acceptSizeDrift, rows,
+    ids: ids.map(Number), acceptSizeDrift, acceptTranscodedAudio, rows,
   }));
   if ((await outcome)[0] !== 0) throw new Error("Cópia de mídias incompleta, consulte o recibo privado do staging");
 }

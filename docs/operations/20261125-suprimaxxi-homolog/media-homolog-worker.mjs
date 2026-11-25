@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { appendFileSync, createReadStream, createWriteStream, mkdtempSync, readFileSync } from "node:fs";
-import { link, lstat, mkdir, realpath, statfs, unlink } from "node:fs/promises";
+import { link, lstat, mkdir, open, realpath, statfs, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -88,6 +88,7 @@ function fileMetadata(source) {
     filenameAliased: originalFilename !== filename,
     publicHex: Buffer.from(homologPublicId, "ascii").toString("hex").toUpperCase(),
     nameHex: Buffer.from(filename, "utf8").toString("hex").toUpperCase(),
+    mime: utf8(source.mime_hex).toLowerCase(),
     mimeHex: hex(source.mime_hex), createdHex: hex(source.created_hex),
   };
 }
@@ -110,11 +111,49 @@ async function digestFile(path) {
 }
 
 function checkFile(receipt, file, acceptSizeDrift) {
-  const hashMismatch = file.contentHash !== null && file.contentHash !== receipt.sha256;
+  const hashMismatch = !receipt.transcoded && file.contentHash !== null && file.contentHash !== receipt.sha256;
   if ((!acceptSizeDrift && receipt.bytes !== file.size) || hashMismatch) {
     throw Object.assign(new Error("Tamanho ou SHA-256 não confere"), { permanent: hashMismatch });
   }
   return receipt;
+}
+
+async function verifyTranscodedMp3(path) {
+  const file = await open(path, "r");
+  try {
+    const header = Buffer.alloc(10);
+    if ((await file.read(header, 0, 10, 0)).bytesRead !== 10) throw new Error("Cabeçalho MP3 incompleto");
+    let offset = 0;
+    if (header.toString("ascii", 0, 3) === "ID3") {
+      const size = [...header.subarray(6, 10)];
+      if (size.some(value => value > 127)) throw new Error("Tamanho inválido no cabeçalho ID3");
+      offset = 10 + size.reduce((total, value) => total * 128 + value, 0) + (header[3] === 4 && header[5] & 0x10 ? 10 : 0);
+    }
+    const frame = Buffer.alloc(4);
+    const { bytesRead } = await file.read(frame, 0, 4, offset);
+    const version = (frame[1] >> 3) & 3;
+    const bitrateIndex = frame[2] >> 4;
+    if (bytesRead !== 4 || frame[0] !== 0xff || (frame[1] & 0xe6) !== 0xe2 ||
+        version === 1 || ((frame[2] >> 2) & 3) === 3 || bitrateIndex !== (version === 3 ? 5 : 8)) {
+      throw new Error("Primeiro quadro MP3 de 64 kbps ausente");
+    }
+  } finally {
+    await file.close();
+  }
+  try {
+    const raw = execFileSync("/usr/bin/ffprobe",
+      ["-v", "error", "-f", "mp3", "-show_entries", "stream=codec_name,codec_type,bit_rate", "-of", "json", path],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 10000, maxBuffer: 65536 });
+    const { streams } = JSON.parse(raw);
+    const stream = streams.length === 1 ? streams[0] : null;
+    const bitrate = Number(stream?.bit_rate);
+    if (stream?.codec_name !== "mp3" || stream.codec_type !== "audio" ||
+        !Number.isFinite(bitrate) || bitrate < 62000 || bitrate > 66000) {
+      throw new Error("Formato ou bitrate diferente do conversor legado");
+    }
+  } catch {
+    throw new Error("MP3 transcodificado não confirmado pelo ffprobe");
+  }
 }
 
 function unexpectedText(contentType, prefix) {
@@ -125,7 +164,7 @@ function unexpectedText(contentType, prefix) {
   return /^(?:internal server error|bad gateway|service unavailable|not found|unauthorized|forbidden)(?:\s|$)/i.test(text);
 }
 
-async function download(file, acceptSizeDrift) {
+async function download(file, acceptSizeDrift, acceptTranscodedAudio) {
   await ensureDirectory(file.parent);
   await ensureDirectory(join(file.parent, file.localId));
   if (!acceptSizeDrift) {
@@ -165,7 +204,7 @@ async function download(file, acceptSizeDrift) {
             callback(new Error(acceptSizeDrift ? "Resposta excedeu o limite de 128 MiB" : "Resposta excedeu o tamanho registrado"));
             return;
           }
-          if (acceptSizeDrift && !file.contentHash && prefix.length < 1024) {
+          if (acceptSizeDrift && (!file.contentHash || acceptTranscodedAudio) && prefix.length < 1024) {
             prefix = Buffer.concat([prefix, chunk.subarray(0, 1024 - prefix.length)]);
           }
           hash.update(chunk);
@@ -178,12 +217,23 @@ async function download(file, acceptSizeDrift) {
         if (bytes === 0 && file.size !== 0) throw new Error("Resposta inesperadamente vazia");
         if (unexpectedText(response.headers.get("content-type"), prefix)) throw new Error("Resposta HTML, JSON ou texto de erro inesperada");
       }
-      const verified = checkFile({ bytes, sha256: hash.digest("hex") }, file, acceptSizeDrift);
+      const sha256 = hash.digest("hex");
+      const transcoded = acceptTranscodedAudio && file.mime === "audio/mpeg" && Boolean(file.contentHash) && file.contentHash !== sha256;
+      if (transcoded) {
+        if (unexpectedText(response.headers.get("content-type"), prefix)) throw new Error("Resposta HTML, JSON ou texto de erro inesperada");
+        try {
+          await verifyTranscodedMp3(temp);
+        } catch (error) {
+          error.permanent = true;
+          throw error;
+        }
+      }
+      const verified = checkFile({ bytes, sha256, transcoded }, file, acceptSizeDrift);
       try {
         await link(temp, file.path);
       } catch (error) {
         if (error.code !== "EEXIST") throw error;
-        const existing = checkFile(await digestFile(file.path), file, acceptSizeDrift);
+        const existing = checkFile({ ...await digestFile(file.path), transcoded }, file, acceptSizeDrift);
         if (existing.bytes !== verified.bytes || existing.sha256 !== verified.sha256) {
           throw new Error("Arquivo local concorrente com conteúdo diferente");
         }
@@ -224,8 +274,9 @@ function matches(row, file, expectedSize = file.size) {
 function insert(files) {
   if (!files.length) return;
   const statements = files.map(({ file, verified }) => {
-    const hash = file.contentHash ? `'${file.contentHash}'` : "NULL";
-    const hashForStorage = file.contentHash
+    const storedHash = verified.transcoded ? verified.sha256 : file.contentHash;
+    const hash = storedHash ? `'${storedHash}'` : "NULL";
+    const hashForStorage = storedHash
       ? `IF(EXISTS(SELECT 1 FROM files WHERE storage_id=${storageId} AND dir_type='${file.dirType}' AND content_hash=${hash}),NULL,${hash})`
       : "NULL";
     return `INSERT INTO files (id,public_id,id_storage,name,mime_type,size,content_hash,dir_type,storage_id,created_at)
@@ -263,6 +314,8 @@ async function main() {
     throw new Error("Manifesto ou banco de atendimentos inválido");
   }
   const acceptSizeDrift = request.acceptSizeDrift === true;
+  const acceptTranscodedAudio = request.acceptTranscodedAudio === true;
+  if (acceptTranscodedAudio && !acceptSizeDrift) throw new Error("A recuperação de MP3 transcodificado exige a tolerância de tamanho e IDs explícitos");
   if (acceptSizeDrift) {
     if (!Array.isArray(request.ids) || request.ids.length < 1 || request.ids.length > 300 ||
         request.ids.some(id => !Number.isSafeInteger(id) || id < 1 || id > 2147483647)) {
@@ -297,14 +350,19 @@ async function main() {
     actual_bytes: verified.bytes,
     legacy_public_alias: file.legacyPublicId,
     filename_alias: file.filenameAliased,
-    source_hash: file.hashKind,
+    source_hash: verified.transcoded ? "input_pre_transcode" : file.hashKind,
+    ...(verified.transcoded ? { catalog_input_sha256: file.contentHash, reason: "mp3_transcoded_before_storage" } : {}),
   });
   console.log(JSON.stringify({ requested: candidates.length, receipt: receiptPath }));
   for (let offset = 0; offset < candidates.length; offset += 30) {
     const group = [];
     for (const source of candidates.slice(offset, offset + 30)) {
       try {
-        group.push(fileMetadata(source));
+        const file = fileMetadata(source);
+        if (acceptTranscodedAudio && (file.mime !== "audio/mpeg" || !file.contentHash)) {
+          throw new Error("O recorte transcodificado exige áudio MPEG com SHA-256 de catálogo");
+        }
+        group.push(file);
       } catch (error) {
         record("failed", Number(source.id), { reason: error.message });
       }
@@ -313,7 +371,7 @@ async function main() {
     const destination = readDestination(group);
     const ready = [];
     let index = 0;
-    await Promise.all(Array.from({ length: acceptSizeDrift ? 2 : 6 }, async () => {
+    await Promise.all(Array.from({ length: acceptTranscodedAudio ? 4 : acceptSizeDrift ? 2 : 6 }, async () => {
       while (index < group.length) {
         const file = group[index++];
         const existing = destination.byId.get(file.id);
@@ -323,12 +381,12 @@ async function main() {
           continue;
         }
         try {
-          const verified = await download(file, acceptSizeDrift);
+          const verified = await download(file, acceptSizeDrift, acceptTranscodedAudio);
           if (existing && !matches(existing, file, verified.bytes)) record("conflicts", file.id);
           else if (existing) record("present", file.id, fileDetails(file, verified));
           else ready.push({ file, verified });
         } catch (error) {
-          const reason = /^(?:[A-Z_]+|Storage de origem respondeu HTTP \d+|Arquivo indisponível na origem|Tamanho ou SHA-256 não confere|Resposta excedeu o tamanho registrado|Resposta excedeu o limite de 128 MiB|Resposta HTTP incompleta|Resposta inesperadamente vazia|Resposta HTML, JSON ou texto de erro inesperada)$/.test(error.message)
+          const reason = /^(?:[A-Z_]+|Storage de origem respondeu HTTP \d+|Arquivo indisponível na origem|Tamanho ou SHA-256 não confere|Resposta excedeu o tamanho registrado|Resposta excedeu o limite de 128 MiB|Resposta HTTP incompleta|Resposta inesperadamente vazia|Resposta HTML, JSON ou texto de erro inesperada|Cabeçalho MP3 incompleto|Tamanho inválido no cabeçalho ID3|Primeiro quadro MP3 de 64 kbps ausente|MP3 transcodificado não confirmado pelo ffprobe)$/.test(error.message)
             ? error.message : "Falha na conferência ou cópia física";
           record("failed", file.id, { reason });
         }

@@ -1,4 +1,5 @@
 import { isReportArchive, isScopedReportArchive, ReportArchiveUnavailable, requireReportArchiveToken } from "../utils/report-archives";
+import { Prisma } from "@prisma/client";
 import { Request, Response } from "express";
 import filesService from "../services/files.service";
 import Controller from "./controller";
@@ -400,7 +401,10 @@ class FilesController extends Controller {
 				data: fileMetadata,
 			});
 		} catch (error: any) {
-			if (error instanceof ReportArchiveUnavailable) {
+			if (
+				error instanceof ReportArchiveUnavailable ||
+				(error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025")
+			) {
 				res.status(404).send({ message: "Arquivo não encontrado" });
 				return;
 			}

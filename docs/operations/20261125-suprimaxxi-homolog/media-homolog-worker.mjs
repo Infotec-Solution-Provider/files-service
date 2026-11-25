@@ -110,8 +110,9 @@ async function digestFile(path) {
 }
 
 function checkFile(receipt, file, acceptSizeDrift) {
-  if ((!acceptSizeDrift && receipt.bytes !== file.size) || (file.contentHash && file.contentHash !== receipt.sha256)) {
-    throw new Error("Tamanho ou SHA-256 não confere");
+  const hashMismatch = file.contentHash !== null && file.contentHash !== receipt.sha256;
+  if ((!acceptSizeDrift && receipt.bytes !== file.size) || hashMismatch) {
+    throw Object.assign(new Error("Tamanho ou SHA-256 não confere"), { permanent: hashMismatch });
   }
   return receipt;
 }

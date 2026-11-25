@@ -12,14 +12,18 @@ const database = {
   stage: "homolog-crm-suprimaxxi-stage-20261125",
   final: "homolog-crm-suprimaxxi",
 };
-const allowed = new Set(["--apply", "--final", "--limit"]);
+const allowed = new Set(["--apply", "--final", "--limit", "--ids", "--accept-size-drift"]);
 const args = process.argv.slice(2);
 const apply = args.includes("--apply");
 const sample = args.indexOf("--limit");
+const explicit = args.indexOf("--ids");
+const acceptSizeDrift = args.includes("--accept-size-drift");
 const limit = sample === -1 ? Infinity : Number(args[sample + 1]);
-if ((sample !== -1 && (!Number.isSafeInteger(limit) || limit < 1)) ||
-    args.some((value, index) => !allowed.has(value) && !(sample > -1 && index === sample + 1))) {
-  throw new Error("Use [--apply] [--final] [--limit N]");
+const ids = explicit === -1 ? [] : (args[explicit + 1] ?? "").split(",");
+if ((acceptSizeDrift && explicit === -1) || (sample !== -1 && (!Number.isSafeInteger(limit) || limit < 1)) ||
+    (explicit !== -1 && (ids.length > 300 || ids.some(id => !/^[1-9]\d{0,9}$/.test(id) || Number(id) > 2147483647))) ||
+    args.some((value, index) => !allowed.has(value) && ![sample, explicit].some(flag => flag >= 0 && index === flag + 1))) {
+  throw new Error("Use [--apply] [--final] [--limit N] [--ids ID,ID [--accept-size-drift]]");
 }
 
 const tenantCondition = "instance='suprimaxxi'";
@@ -46,7 +50,8 @@ function production(sql) {
 
 function references(after = 0) {
   return relationSources.map(([table, field]) =>
-    `SELECT ${field} AS id FROM \`inpulse-whatsapp\`.${table} WHERE ${tenantCondition} AND ${field}>${after}`).join(" UNION ");
+    `SELECT ${field} AS id FROM \`inpulse-whatsapp\`.${table} WHERE ${tenantCondition} AND ${field}>${after}` +
+      (ids.length ? ` AND ${field} IN (${ids.join(",")})` : "")).join(" UNION ");
 }
 
 function plan() {
@@ -87,7 +92,11 @@ async function main() {
     { stdio: ["pipe", "inherit", "inherit"], windowsHide: true });
   child.stdin.on("error", () => {});
   const outcome = once(child, "close");
-  child.stdin.end(JSON.stringify({ history: args.includes("--final") ? database.final : database.stage, limit: Number.isFinite(limit) ? limit : null, rows }));
+  child.stdin.end(JSON.stringify({
+    history: args.includes("--final") ? database.final : database.stage,
+    limit: Number.isFinite(limit) ? limit : null,
+    ids: ids.map(Number), acceptSizeDrift, rows,
+  }));
   if ((await outcome)[0] !== 0) throw new Error("Cópia de mídias incompleta, consulte o recibo privado do staging");
 }
 

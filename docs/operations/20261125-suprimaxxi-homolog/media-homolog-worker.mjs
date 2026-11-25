@@ -12,6 +12,7 @@ const hsql = root + "/bin/hsql.sh";
 const filesDatabase = "homolog-files";
 const storageId = 2;
 const origin = "http://172.22.197.228:3001";
+const maximumDriftFileBytes = 128 * 1024 * 1024;
 const referenceFields = [
   ["wpp_runtime_messages", "file_id"], ["wpp_runtime_internalmessages", "file_id"],
   ["wpp_runtime_internalchats", "group_image_file_id"], ["wpp_runtime_ready_messages", "file_id"],
@@ -108,21 +109,32 @@ async function digestFile(path) {
   return { bytes: stat.size, sha256: hash.digest("hex") };
 }
 
-function checkFile(receipt, file) {
-  if (receipt.bytes !== file.size || (file.contentHash && file.contentHash !== receipt.sha256)) {
+function checkFile(receipt, file, acceptSizeDrift) {
+  if ((!acceptSizeDrift && receipt.bytes !== file.size) || (file.contentHash && file.contentHash !== receipt.sha256)) {
     throw new Error("Tamanho ou SHA-256 não confere");
   }
   return receipt;
 }
 
-async function download(file) {
+function unexpectedText(contentType, prefix) {
+  const mime = contentType?.split(";")[0].trim().toLowerCase() ?? "";
+  if (mime === "text/html" || mime === "application/xhtml+xml" || /(?:\/|\+)json$/.test(mime)) return true;
+  const text = prefix.toString("utf8").trimStart();
+  if (/^[{\[]/.test(text) || (/^</.test(text) && /(?:<!doctype\s+html\b|<html\b|<head\b|<body\b|<title\b)/i.test(text))) return true;
+  return /^(?:internal server error|bad gateway|service unavailable|not found|unauthorized|forbidden)(?:\s|$)/i.test(text);
+}
+
+async function download(file, acceptSizeDrift) {
   await ensureDirectory(file.parent);
   await ensureDirectory(join(file.parent, file.localId));
-  try {
-    return checkFile(await digestFile(file.path), file);
-  } catch (error) {
-    if (error.code !== "ENOENT") throw error;
+  if (!acceptSizeDrift) {
+    try {
+      return checkFile(await digestFile(file.path), file);
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
   }
+  const cap = acceptSizeDrift ? maximumDriftFileBytes : file.size;
   for (let attempt = 1; attempt <= 3; attempt++) {
     const temp = join(file.parent, `.${file.localId}.${randomUUID()}.part`);
     try {
@@ -134,27 +146,46 @@ async function download(file) {
         if (response.status === 404) throw Object.assign(new Error("Arquivo indisponível na origem"), { permanent: true });
         throw new Error(`Storage de origem respondeu HTTP ${response.status}`);
       }
+      const lengthHeader = response.headers.get("content-length");
+      const encoding = response.headers.get("content-encoding");
+      const contentLength = (encoding === null || encoding === "identity") && /^\d+$/.test(lengthHeader ?? "")
+        ? Number(lengthHeader) : null;
+      if (contentLength !== null && contentLength > cap) {
+        await response.body.cancel();
+        throw new Error(acceptSizeDrift ? "Resposta excedeu o limite de 128 MiB" : "Resposta excedeu o tamanho registrado");
+      }
       const hash = createHash("sha256");
+      let prefix = Buffer.alloc(0);
       let bytes = 0;
       const meter = new Transform({
         transform(chunk, _encoding, callback) {
           bytes += chunk.length;
-          if (bytes > file.size) {
-            callback(new Error("Resposta excedeu o tamanho registrado"));
+          if (bytes > cap) {
+            callback(new Error(acceptSizeDrift ? "Resposta excedeu o limite de 128 MiB" : "Resposta excedeu o tamanho registrado"));
             return;
+          }
+          if (acceptSizeDrift && !file.contentHash && prefix.length < 1024) {
+            prefix = Buffer.concat([prefix, chunk.subarray(0, 1024 - prefix.length)]);
           }
           hash.update(chunk);
           callback(null, chunk);
         },
       });
       await pipeline(Readable.fromWeb(response.body), meter, createWriteStream(temp, { flags: "wx", mode: 0o600 }));
-      const verified = checkFile({ bytes, sha256: hash.digest("hex") }, file);
+      if (contentLength !== null && bytes !== contentLength) throw new Error("Resposta HTTP incompleta");
+      if (acceptSizeDrift && !file.contentHash) {
+        if (bytes === 0 && file.size !== 0) throw new Error("Resposta inesperadamente vazia");
+        if (unexpectedText(response.headers.get("content-type"), prefix)) throw new Error("Resposta HTML, JSON ou texto de erro inesperada");
+      }
+      const verified = checkFile({ bytes, sha256: hash.digest("hex") }, file, acceptSizeDrift);
       try {
         await link(temp, file.path);
       } catch (error) {
         if (error.code !== "EEXIST") throw error;
-        const existing = checkFile(await digestFile(file.path), file);
-        if (existing.sha256 !== verified.sha256) throw new Error("Arquivo local concorrente com conteúdo diferente");
+        const existing = checkFile(await digestFile(file.path), file, acceptSizeDrift);
+        if (existing.bytes !== verified.bytes || existing.sha256 !== verified.sha256) {
+          throw new Error("Arquivo local concorrente com conteúdo diferente");
+        }
       }
       return verified;
     } catch (error) {
@@ -184,21 +215,21 @@ function readDestination(files) {
   return { byId, byPublic };
 }
 
-function matches(row, file) {
+function matches(row, file, expectedSize = file.size) {
   return row?.id === file.id && row.storage === storageId && row.publicHex === file.publicHex && row.localId === file.localId &&
-    row.nameHex === file.nameHex && row.size === file.size && row.dirType === file.dirType;
+    row.nameHex === file.nameHex && (expectedSize === null || row.size === expectedSize) && row.dirType === file.dirType;
 }
 
 function insert(files) {
   if (!files.length) return;
-  const statements = files.map(({ file }) => {
+  const statements = files.map(({ file, verified }) => {
     const hash = file.contentHash ? `'${file.contentHash}'` : "NULL";
     const hashForStorage = file.contentHash
       ? `IF(EXISTS(SELECT 1 FROM files WHERE storage_id=${storageId} AND dir_type='${file.dirType}' AND content_hash=${hash}),NULL,${hash})`
       : "NULL";
     return `INSERT INTO files (id,public_id,id_storage,name,mime_type,size,content_hash,dir_type,storage_id,created_at)
       SELECT ${file.id},${utf8Sql(file.publicHex)},'${file.localId}',${utf8Sql(file.nameHex)},${utf8Sql(file.mimeHex)},
-        ${file.size},${hashForStorage},'${file.dirType}',${storageId},${utf8Sql(file.createdHex)}
+        ${verified.bytes},${hashForStorage},'${file.dirType}',${storageId},${utf8Sql(file.createdHex)}
       ON DUPLICATE KEY UPDATE id=id;`;
   });
   sql(filesDatabase, `SET SESSION time_zone='+00:00'; START TRANSACTION;\n${statements.join("\n")}\nCOMMIT;`);
@@ -230,14 +261,26 @@ async function main() {
       !["homolog-crm-suprimaxxi", "homolog-crm-suprimaxxi-stage-20261125"].includes(request.history)) {
     throw new Error("Manifesto ou banco de atendimentos inválido");
   }
+  const acceptSizeDrift = request.acceptSizeDrift === true;
+  if (acceptSizeDrift) {
+    if (!Array.isArray(request.ids) || request.ids.length < 1 || request.ids.length > 300 ||
+        request.ids.some(id => !Number.isSafeInteger(id) || id < 1 || id > 2147483647)) {
+      throw new Error("A tolerância de tamanho exige IDs explícitos válidos");
+    }
+    const ids = new Set(request.ids);
+    if (!request.rows.every(row => ids.has(Number(row.id)))) throw new Error("O manifesto excede os IDs da solicitação");
+  }
   if (await realpath(storageRoot) !== storageRoot) throw new Error("Caminho absoluto do storage diferente do esperado");
   const selectRefs = referenceFields.map(([table, column]) =>
     `SELECT ${column} AS id FROM ${table} WHERE instance='suprimaxxi' AND ${column}>0`).join(" UNION ");
   const refs = new Set(sql(request.history, selectRefs + ";").split("\n").filter(Boolean).map(Number));
   if (refs.size === 0 || [...refs].some(id => !Number.isSafeInteger(id) || id < 1)) throw new Error("Referências de atendimentos indisponíveis");
   const candidates = request.rows.filter(row => refs.has(Number(row.id))).slice(0, request.limit ?? Infinity);
+  if (acceptSizeDrift && !candidates.length) throw new Error("O recorte não contém arquivos próprios referenciados em homologação");
   const free = await statfs(storageRoot);
-  if (free.bavail * free.bsize < candidates.reduce((total, file) => total + Number(file.size), 0)) {
+  const requiredBytes = acceptSizeDrift ? candidates.length * maximumDriftFileBytes
+    : candidates.reduce((total, file) => total + Number(file.size), 0);
+  if (free.bavail * free.bsize < requiredBytes) {
     throw new Error("O storage de homologação não tem espaço livre suficiente para o recorte");
   }
   reserveIds(Math.max(...refs));
@@ -249,6 +292,8 @@ async function main() {
   };
   const fileDetails = (file, verified) => ({
     ...verified,
+    original_bytes: file.size,
+    actual_bytes: verified.bytes,
     legacy_public_alias: file.legacyPublicId,
     filename_alias: file.filenameAliased,
     source_hash: file.hashKind,
@@ -267,21 +312,22 @@ async function main() {
     const destination = readDestination(group);
     const ready = [];
     let index = 0;
-    await Promise.all(Array.from({ length: 6 }, async () => {
+    await Promise.all(Array.from({ length: acceptSizeDrift ? 2 : 6 }, async () => {
       while (index < group.length) {
         const file = group[index++];
         const existing = destination.byId.get(file.id);
         const existingPublic = destination.byPublic.get(publicKey(file.publicHex));
-        if ((existing && !matches(existing, file)) || (existingPublic && existingPublic.id !== file.id)) {
+        if ((existing && !matches(existing, file, acceptSizeDrift ? null : file.size)) || (existingPublic && existingPublic.id !== file.id)) {
           record("conflicts", file.id);
           continue;
         }
         try {
-          const verified = await download(file);
-          if (existing) record("present", file.id, fileDetails(file, verified));
+          const verified = await download(file, acceptSizeDrift);
+          if (existing && !matches(existing, file, verified.bytes)) record("conflicts", file.id);
+          else if (existing) record("present", file.id, fileDetails(file, verified));
           else ready.push({ file, verified });
         } catch (error) {
-          const reason = /^(?:[A-Z_]+|Storage de origem respondeu HTTP \d+|Arquivo indisponível na origem|Tamanho ou SHA-256 não confere|Resposta excedeu o tamanho registrado)$/.test(error.message)
+          const reason = /^(?:[A-Z_]+|Storage de origem respondeu HTTP \d+|Arquivo indisponível na origem|Tamanho ou SHA-256 não confere|Resposta excedeu o tamanho registrado|Resposta excedeu o limite de 128 MiB|Resposta HTTP incompleta|Resposta inesperadamente vazia|Resposta HTML, JSON ou texto de erro inesperada)$/.test(error.message)
             ? error.message : "Falha na conferência ou cópia física";
           record("failed", file.id, { reason });
         }
@@ -291,7 +337,7 @@ async function main() {
       insert(ready);
       const verifiedRows = readDestination(ready.map(entry => entry.file)).byId;
       for (const { file, verified } of ready) {
-        if (matches(verifiedRows.get(file.id), file)) record("imported", file.id, fileDetails(file, verified));
+        if (matches(verifiedRows.get(file.id), file, verified.bytes)) record("imported", file.id, fileDetails(file, verified));
         else record("conflicts", file.id);
       }
     }

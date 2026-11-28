@@ -16,6 +16,13 @@ app.use((error: unknown, req: Request, res: Response, next: NextFunction) => {
   next(error);
 });
 
+const ciagFilesGuard = require("./admin/ciag-files-guard");
+const ciagFilesDb = require("./services/prisma.service").default;
+app.use(ciagFilesGuard.createCiagFilesGuard({
+    file: async (id: number) => (await ciagFilesDb.file.findUnique({ where: { id }, select: { storage: { select: { instance: true } } } }))?.storage.instance ?? null,
+    publicFile: async (public_id: string) => (await ciagFilesDb.file.findUnique({ where: { public_id }, select: { storage: { select: { instance: true } } } }))?.storage.instance ?? null,
+    keyHash: () => process.env["CIAG_FILES_SERVICE_KEY_HASH"],
+}));
 app.use(filesController.routes);
 
 app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {

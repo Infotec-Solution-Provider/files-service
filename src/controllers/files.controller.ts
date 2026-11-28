@@ -14,6 +14,7 @@ class FilesController extends Controller {
 		this.router.get("/public/:instance/files/:publicId", this.getPublicFile);
 		this.router.get("/api/files/exists", this.checkFileByHashAndInstance);
 		this.router.get("/api/files/:id", this.getFile);
+		this.router.get("/api/files/:id/scoped", this.getFileForInstance);
 		this.router.get("/api/files/:id/view", this.viewFile);
 		this.router.get("/api/files/:id/metadata", this.getFileMetadata);
 		this.router.post("/api/files/chunks/init", this.initChunkUpload);
@@ -231,6 +232,29 @@ class FilesController extends Controller {
 		}
 	}
 
+	public async getFileForInstance(req: Request, res: Response) {
+		const id = Number(req.params["id"]);
+		const instance = req.query["instance"];
+		if (!Number.isSafeInteger(id) || id < 1 || typeof instance !== "string" || !instance.trim()) {
+			res.status(400).send({ message: "Identificador ou instância inválida" });
+			return;
+		}
+
+		try {
+			const file = await filesService.getFileForInstance(id, instance);
+			if (!file) {
+				res.status(404).send({ message: "Arquivo não encontrado" });
+				return;
+			}
+
+			res.setHeader("Cache-Control", "private, no-store");
+			res.type(file.mimeType).send(file.buffer);
+		} catch (error) {
+			Logger.error("Error fetching scoped file", error as Error);
+			res.status(500).send({ message: "Erro ao buscar o arquivo" });
+		}
+	}
+
 	public async getPublicFile(req: Request, res: Response) {
 		try {
 			const { instance, publicId } = req.params;
@@ -426,6 +450,7 @@ class FilesController extends Controller {
 	}
 
 	public async uploadFile(req: Request, res: Response) {
+		if (!require("../admin/ciag-files-guard").allowCiagFilesAccess(req, res, req.body?.instance)) return;
 		const { instance, dirType, contentHash, traceId: bodyTraceId } = req.body;
 		const traceId = resolveUploadTraceId(bodyTraceId, req.headers["x-upload-trace-id"]);
 		const trace = createUploadTraceLogger("files-service.controller.upload", traceId);

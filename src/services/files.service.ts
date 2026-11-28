@@ -205,13 +205,12 @@ class FilesService {
 		const file = await prismaService.file.findUniqueOrThrow({
 			where: { id },
 		});
-		const storage = this.storageService.getStorageInstance(file.storage_id);
-		const buffer = await storage.read(file);
+		return this.readStoredFile(file);
+	}
 
-		// Update last accessed timestamp (non-blocking)
-		void this.updateLastAccessed(id);
-
-		return new StoredFile(file, buffer);
+	public async getFileForInstance(id: number, instance: string): Promise<StoredFile | null> {
+		const file = await prismaService.file.findFirst({ where: { id, storage: { instance } } });
+		return file ? this.readStoredFile(file) : null;
 	}
 
 	public async getPublicFile(_instance: string, publicId: string): Promise<StoredFile> {
@@ -220,6 +219,10 @@ class FilesService {
 				public_id: publicId,
 			},
 		});
+		return this.readStoredFile(file);
+	}
+
+	private async readStoredFile(file: File): Promise<StoredFile> {
 		const storage = this.storageService.getStorageInstance(file.storage_id);
 		const buffer = await storage.read(file);
 
@@ -304,7 +307,7 @@ class FilesService {
 		}
 		trace.info("dedupe.miss", { storageId: storage.data.id });
 
-		if (file.mimetype.startsWith("audio/")) {
+		if (instance !== "ciag" && file.mimetype.startsWith("audio/")) {
 			trace.info("audio-convert.start", {
 				fileName: file.originalname,
 				fileType: file.mimetype,

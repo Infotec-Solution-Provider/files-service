@@ -1,0 +1,14 @@
+{
+  "service": "files-service",
+  "schema": 1,
+  "status": "verified",
+  "primary": "server",
+  "components": [
+    {
+      "name": "server",
+      "source": "3173717f19cce0ae803719576713a08ce52323fd",
+      "receipt": ".release/server.json",
+      "receiptSha256": "d4d5890d43f433cf542c58b73e7b361ebd77b80b063beef6c6d92871d369254e"
+    }
+  ]
+}

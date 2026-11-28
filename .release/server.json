@@ -1,0 +1,54 @@
+{
+  "component": "server",
+  "source": "3173717f19cce0ae803719576713a08ce52323fd",
+  "artifactSha256": "12e551cfe612b59405f90b5c8dd06cbdeae74c57de7c62a83d0769acc22de9e6",
+  "modules": {
+    "admin/admin-persistence.js": "d54c726fcc224f0df1ffdbb7079b29638715a50166510e635bf5908797e1be54",
+    "admin/admin-protocol.js": "35f572ae8ee6f2fc5b58cb1ea5c27d3d7b977d15f1548da1dbf145bee0fa5822",
+    "admin/admin-router.js": "0eb58fdbf7fccb22f2a38bda41976faf29079f7b12064b60d55a5de021ae8a82",
+    "admin/ciag-files-guard.js": "371330d2591a7c5225cbd4d6077adea53414045d9f0db41bae245a3f6c20c8b5",
+    "admin/storage-legacy-update.js": "68710caae07d6a36d5a0440d8c3f496a8eded2aabffb9f1de1764809b0417319",
+    "admin/storage-token-state.js": "1659742841cddd9a0be741b931c0b7360cb98d8002cea13e5a84dc54ad40e0a3",
+    "classes/storage-instance/client-storage-instance.js": "e70a2a65742b8c5df6653678d64f84c173f130c35099f0c8bdd0b8ba18e20d73",
+    "classes/storage-instance/server-storage-instance.js": "b249b720ac5d5c56318a6bea42f7e670f81078897db703229c9b4b93f6030d56",
+    "classes/stored-file.js": "9d73ceba52800788295d14e703d5d0ab538a9431fafe57a88c5085798d0a75e9",
+    "controllers/controller.js": "a480b9aba35a9413df2d63d6b83e6287c918c618841318eeb244ebaace474eb2",
+    "controllers/files.controller.js": "f8e3b9347afa872b2ea5c8fb999944bacfb08607d57f9aa6f8e893d6bad251be",
+    "main.js": "92ddbb1f6dad586d60058454eb977386032b11a5fcf09d7881d8cadf112b8028",
+    "middlewares/multer.middleware.js": "37114a67c939309b17fb60ca9096104658202d81f65d5138db018fefc59bb84c",
+    "schemas/waba-media.schema.js": "21caf7fae36af0f390865eb6798968039fb43344629749025ffc0cff8c8b5ff0",
+    "services/convert-audio.service.js": "03055c5c8474d10df7ab30aa30a3a961cb2460c3402cb7238bc170609b5e494a",
+    "services/file-cleanup.service.js": "2c0127cda68d36d7336a942f74af7148f6ed1b9c882a3b39e88cce06531e94ef",
+    "services/files.service.js": "fd6914608cb88e3b2bbe57a21ffad325304bd2705750ba6a93a8e3b236ae7b25",
+    "services/prisma.service.js": "9c62b8effd5d09acd11868b4892cf04e98d3b83478f7fab15c27cce9f2c8556e",
+    "services/storages.service.js": "aea873a3ce9bf16d51c2b7a383a46800bb9789481349db6c000ec41a0e2fd30f",
+    "services/waba-media-cache.js": "cb202e6f3adc29e760278e55c4771f76251f25c7ddd7e562576ddc30588a4ae6",
+    "utils/file-upload-trace.js": "f772be68a8dc8f10832d456a1ce63a0dd70591737eea4fc6ef0a9a9313902b2b"
+  },
+  "rebuildFormattingOnly": {
+    "controllers/files.controller.js": "e8457fa278ee3724d2a0ce892ee63248bcbb70541d2a31cd8a8f59647efad055",
+    "main.js": "0e1e9b7a1ede620fcf42b618836d6867b9450fa2f8b1ac063443d2d1b1fed1ed"
+  },
+  "formatDifferences": [
+    "main.js: parentheses around two single arrow-function parameters",
+    "files.controller.js: line break before the early return"
+  ],
+  "checks": [
+    {
+      "passed": true,
+      "command": "node node_modules/typescript/bin/tsc"
+    },
+    {
+      "passed": true,
+      "command": "node --test tests/*.test.cjs (16 passed)"
+    },
+    {
+      "passed": true,
+      "command": "node .release/ciag-smoke.cjs"
+    },
+    {
+      "passed": true,
+      "command": "compare every served module allowing only the three stated byte-level formatting changes"
+    }
+  ]
+}

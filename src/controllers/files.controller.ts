@@ -1,3 +1,5 @@
+import { ciagAccessGuard } from "../middlewares/ciag-files-access";
+import prismaService from "../services/prisma.service";
 import { isReportArchive, isScopedReportArchive, ReportArchiveUnavailable, requireReportArchiveToken } from "../utils/report-archives";
 import { Prisma } from "@prisma/client";
 import { Request, Response } from "express";
@@ -9,27 +11,34 @@ import { Logger } from "@in.pulse-crm/utils";
 import { createUploadTraceLogger, resolveUploadTraceId } from "../utils/file-upload-trace";
 import { getWabaMediaIdSchema } from "../schemas/waba-media.schema";
 
+const ownerSelection = { storage: { select: { instance: true } } } as const;
+const protectCiag = ciagAccessGuard({
+	file: async id => (await prismaService.file.findUnique({ where: { id }, select: ownerSelection }))?.storage.instance ?? null,
+	publicFile: async public_id => (await prismaService.file.findUnique({ where: { public_id }, select: ownerSelection }))?.storage.instance ?? null,
+	upload: id => filesService.getChunkOwner(id),
+});
+
 class FilesController extends Controller {
 	constructor() {
 		super();
 
-		this.router.post("/api/internal/reports/archives/:instance", requireReportArchiveToken, upload.single("file"), this.uploadReportArchive);
-		this.router.get("/api/internal/reports/archives/:instance/:id", requireReportArchiveToken, this.readReportArchive);
-		this.router.delete("/api/internal/reports/archives/:instance/:id", requireReportArchiveToken, this.deleteReportArchive);
+		this.router.post("/api/internal/reports/archives/:instance", requireReportArchiveToken, upload.single("file"), protectCiag, this.uploadReportArchive);
+		this.router.get("/api/internal/reports/archives/:instance/:id", requireReportArchiveToken, protectCiag, this.readReportArchive);
+		this.router.delete("/api/internal/reports/archives/:instance/:id", requireReportArchiveToken, protectCiag, this.deleteReportArchive);
 
-		this.router.get("/public/:instance/files/:publicId", this.getPublicFile);
-		this.router.get("/api/files/exists", this.checkFileByHashAndInstance);
-		this.router.get("/api/files/:id", this.getFile);
-		this.router.get("/api/files/:id/scoped", this.getFileForInstance);
-		this.router.get("/api/files/:id/view", this.viewFile);
-		this.router.get("/api/files/:id/metadata", this.getFileMetadata);
-		this.router.post("/api/files/chunks/init", this.initChunkUpload);
-		this.router.post("/api/files/chunks/:uploadId", upload.single("chunk"), this.uploadFileChunk);
-		this.router.post("/api/files/chunks/:uploadId/complete", this.completeChunkUpload);
-		this.router.post("/api/files", upload.single("file"), this.uploadFile);
-		this.router.delete("/api/files/:id", this.deleteFile);
-		this.router.post("/api/waba", this.uploadWabaMedia);                     // Rota que recebe um mediaId e retorna o arquivo correspondente
-		this.router.post("/api/waba/get-media-id", this.getWabaMediaIdFromFile); // Rota que recebe um fileId e retorna o mediaId correspondente
+		this.router.get("/public/:instance/files/:publicId", protectCiag, this.getPublicFile);
+		this.router.get("/api/files/exists", protectCiag, this.checkFileByHashAndInstance);
+		this.router.get("/api/files/:id", protectCiag, this.getFile);
+		this.router.get("/api/files/:id/scoped", protectCiag, this.getFileForInstance);
+		this.router.get("/api/files/:id/view", protectCiag, this.viewFile);
+		this.router.get("/api/files/:id/metadata", protectCiag, this.getFileMetadata);
+		this.router.post("/api/files/chunks/init", protectCiag, this.initChunkUpload);
+		this.router.post("/api/files/chunks/:uploadId", upload.single("chunk"), protectCiag, this.uploadFileChunk);
+		this.router.post("/api/files/chunks/:uploadId/complete", protectCiag, this.completeChunkUpload);
+		this.router.post("/api/files", upload.single("file"), protectCiag, this.uploadFile);
+		this.router.delete("/api/files/:id", protectCiag, this.deleteFile);
+		this.router.post("/api/waba", protectCiag, this.uploadWabaMedia);                     // Rota que recebe um mediaId e retorna o arquivo correspondente
+		this.router.post("/api/waba/get-media-id", protectCiag, this.getWabaMediaIdFromFile); // Rota que recebe um fileId e retorna o mediaId correspondente
 	}
 
 	private async uploadReportArchive(req: Request, res: Response) {

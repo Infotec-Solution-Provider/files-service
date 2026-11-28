@@ -7,11 +7,13 @@ test("records the converted audio size and streams older records using their act
   const original = Buffer.from("input WebM");
   const converted = Buffer.from("converted MP3");
   let record;
+  let owner = "test";
+  let expectedBytes = converted;
   const ramStorage = {
     data: { id: 1, type: "server" },
     write: async (_dirType, file) => {
-      assert.deepEqual(file.buffer, converted);
-      assert.equal(file.size, converted.length);
+      assert.deepEqual(file.buffer, expectedBytes);
+      assert.equal(file.size, expectedBytes.length);
       return { id: "stored-audio" };
     },
     read: async () => converted,
@@ -19,6 +21,7 @@ test("records the converted audio size and streams older records using their act
   const dependencies = {
     "../dist/services/prisma.service": {
       file: {
+        findUnique: async () => ({ storage: { instance: owner } }),
         findFirst: async ({ where }) => where.id === record?.id && where.storage?.instance === "test" ? record : null,
         findFirstOrThrow: async () => record,
         findUniqueOrThrow: async () => record,
@@ -76,6 +79,14 @@ test("records the converted audio size and streams older records using their act
     assert.equal(differentInstance.status, 404);
     const missingInstance = await fetch(scopedPath);
     assert.equal(missingInstance.status, 400);
+    owner = "ciag";
+    assert.equal((await fetch(scopedPath + "?instance=test")).status, 401);
+    expectedBytes = original;
+    const preserved = await files.uploadFile("ciag", "public", {
+      originalname: "audio.webm", mimetype: "audio/webm", buffer: original, size: original.length,
+    });
+    assert.equal(preserved.name, "audio.webm");
+    assert.equal(preserved.size, original.length);
   } finally {
     server.close();
   }

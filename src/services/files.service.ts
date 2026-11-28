@@ -1,3 +1,4 @@
+import { isCiag } from "../middlewares/ciag-files-access";
 import { isReportArchive, isScopedReportArchive, reportArchiveSuffix, ReportArchiveUnavailable } from "../utils/report-archives";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -58,6 +59,11 @@ class FilesService {
 
 	private getChunkMetadataPath(uploadId: string): string {
 		return join(this.getChunkUploadDir(uploadId), "metadata.json");
+	}
+
+	public async getChunkOwner(uploadId: string): Promise<string | null> {
+		if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(uploadId)) throw new Error("Identificador de upload inválido");
+		return (await this.readChunkMetadata(uploadId)).instance;
 	}
 
 	private async readChunkMetadata(uploadId: string): Promise<ChunkUploadSessionMetadata> {
@@ -347,7 +353,7 @@ class FilesService {
 		}
 		trace.info("dedupe.miss", { storageId: storage.data.id });
 
-		if (file.mimetype.startsWith("audio/")) {
+		if (!isCiag(instance) && file.mimetype.startsWith("audio/")) {
 			trace.info("audio-convert.start", {
 				fileName: file.originalname,
 				fileType: file.mimetype,

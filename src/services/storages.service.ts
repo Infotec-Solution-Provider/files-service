@@ -5,6 +5,7 @@ import prismaService from "./prisma.service";
 import ClientStorage from "../classes/storage-instance/client-storage-instance";
 import ServerStorage from "../classes/storage-instance/server-storage-instance";
 import axios from "axios";
+import { updateStorageCompatibly } from "../admin/storage-legacy-update";
 import { openStorageToken } from "../admin/storage-secrets";
 
 class StorageService {
@@ -45,20 +46,9 @@ class StorageService {
 		id: number,
 		data: UpdateStorageDTO
 	): Promise<p.Storage> {
-		const storage = await this.getStorageById(id);
-
-		if (data.isDefault) {
-			await this.resetDefaultStorage(storage.instance);
-		}
-
-		const updatedStorage = await prismaService.storage.update({
-			where: { id },
-			data,
-		});
-
-		this.reloadInstance(updatedStorage);
-
-		return updatedStorage;
+		const updated = await updateStorageCompatibly(prismaService, id, data);
+		this.reloadInstance(updated.active);
+		return updated.stored;
 	}
 
 	public getDefaultStorageInstance(instance: string) {
@@ -131,6 +121,11 @@ class StorageService {
 
 	private reloadInstance(storage: p.Storage) {
 		const generatedStorage = this.generateInstance(storage);
+		for (const [instance, client] of this.defaultInstances) {
+			if (client.data.id === storage.id && (!storage.is_default || instance !== storage.instance)) {
+				this.defaultInstances.delete(instance);
+			}
+		}
 
 		if (!!generatedStorage) {
 			this.storageInstances.set(storage.id, generatedStorage);

@@ -1,6 +1,8 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { AdminProtocolError } from "./admin-protocol";
 
+export const storageSecretsConfigured = (): boolean => /^[0-9a-f]{64}$/i.test(process.env["FILES_SECRETS_KEY"] ?? "");
+
 function key(): Buffer {
   const raw = process.env["FILES_SECRETS_KEY"] ?? "";
   if (!/^[0-9a-f]{64}$/i.test(raw)) throw new AdminProtocolError(503, "O cofre de credenciais de armazenamento não está configurado.");

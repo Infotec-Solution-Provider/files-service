@@ -7,7 +7,7 @@
 		"dev": "ts-node-dev --transpile-only --respawn --ignore-watch node_modules src/main.ts",
 		"start": "node dist/main.js",
 		"build": "tsc",
-		"test:admin": "npm run build && node --test dist/admin/admin-router.test.js dist/admin/admin-mysql.test.js"
+		"test:admin": "npm run build && node --test dist/admin/admin-router.test.js dist/admin/admin-mysql.test.js dist/admin/storage-legacy-update.test.js"
 	},
 	"author": "Renan G. Dutra <r.granatodutra@gmail.com>",
 	"license": "ISC",

@@ -2,6 +2,7 @@ import { File, FileDirType, Storage } from "@prisma/client";
 import StorageInstance from "./storage-instance";
 import { AxiosInstance } from "axios";
 import FormData from "form-data";
+import { probeStorageAgent } from "../../services/storage-agent-health";
 
 const STORAGE_CLIENT_CHUNK_SIZE_BYTES = Number(
 	process.env["STORAGE_CLIENT_CHUNK_SIZE_BYTES"] || String(5 * 1024 * 1024),
@@ -67,6 +68,10 @@ class ClientStorageInstance implements StorageInstance {
 
 	public get instance(): string {
 		return this._storage.instance;
+	}
+
+	public health() {
+		return probeStorageAgent(this._xhr);
 	}
 
 	public async write(

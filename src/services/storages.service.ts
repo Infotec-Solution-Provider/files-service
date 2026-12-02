@@ -71,6 +71,13 @@ class StorageService {
 		return findInstance;
 	}
 
+	public healthInventory(instance: string) {
+		const clients = [...this.storageInstances.values()].filter(
+			(storage): storage is ClientStorage => storage.instance === instance && storage instanceof ClientStorage,
+		);
+		return { defaultStorage: this.defaultInstances.get(instance), clients };
+	}
+
 	public stateMatches(instance: string, storages: p.Storage[]): boolean {
 		return this.appliedStates.get(instance) === this.signature(storages);
 	}

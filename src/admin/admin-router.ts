@@ -6,6 +6,7 @@ import storages from "../services/storages.service";
 import { sealStorageToken } from "./storage-secrets";
 import { AdminProtocolError, createAdminHandler, opaqueRevision, requireRevision, type AdminCommand, type AdminContext, type AdminDiff, type AdminSetting, type AdminSnapshot, type Json } from "./admin-protocol";
 import { applyMutation, commitMutation, getReceipt, replayMutation, requireTenant } from "./admin-persistence";
+import { readFilesHealth } from "./storage-health";
 
 export const storageCatalog: AdminSetting[] = [
   { key: "type", label: "Tipo de armazenamento", type: "enum", options: [{ label: "Servidor", value: "server" }, { label: "Cliente Windows", value: "client" }], description: "Alterar a configuração não move arquivos existentes.", category: "Arquivos", applyMode: "reload" },
@@ -40,6 +41,7 @@ export function createStorageAdminAdapter(db: PrismaClient = prisma, apply = (te
     if (command.action === "getReceipt") return getReceipt(db, command, context);
     const tenant = requireTenant(command);
     if (command.source !== "storage") throw new AdminProtocolError(400, "Fonte de arquivos inválida.");
+    if (command.action === "getTenantHealth") return readFilesHealth(db, tenant);
     if (command.action === "saveSettings" || command.action === "applySettings") { const previous = await replayMutation(db, command, context); if (previous) return previous; }
     if (command.target?.scope && command.target.scope !== "INSTANCE") throw new AdminProtocolError(400, "O armazenamento pertence ao tenant.");
     const rows = await read(tenant), snapshot = storageSnapshot(command, rows, matches(tenant, rows));

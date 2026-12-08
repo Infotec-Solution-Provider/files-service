@@ -6,10 +6,12 @@ import filesController from "./controllers/files.controller";
 import { Logger } from "@in.pulse-crm/utils";
 import fileCleanupService from "./services/file-cleanup.service";
 import adminRouter from "./admin/admin-router";
+import whatsappProfilePhotosRouter from "./controllers/whatsapp-profile-photos.router";
 
 const app = express();
 
 app.use(cors());
+app.use(whatsappProfilePhotosRouter);
 app.use(express.json());
 app.use(adminRouter);
 app.use((error: unknown, req: Request, res: Response, next: NextFunction) => {

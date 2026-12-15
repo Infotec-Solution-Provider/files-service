@@ -125,12 +125,16 @@ class ClientStorageInstance implements StorageInstance {
 	}
 
 	public async read(file: File): Promise<Buffer> {
-		const response = await this._xhr.get(
-			`/api/storage/${file.id_storage}`,
-			{ responseType: "arraybuffer" }
-		);
-
-		return Buffer.from(response.data);
+		try {
+			const response = await this._xhr.get(
+				`/api/storage/${file.id_storage}`,
+				{ responseType: "arraybuffer" }
+			);
+			return Buffer.from(response.data);
+		} catch {
+			// Callers log/serialize this error. Axios config may contain the private storage bearer token.
+			throw new Error("Storage client read unavailable");
+		}
 	}
 
 	public async delete(file: File): Promise<void> {
